@@ -15,6 +15,7 @@ const m4a = Uint8Array.from([
   ...Buffer.from('M4A mp42')
 ]);
 const mp3 = Uint8Array.from([0xff, 0xfb, 0x90, 0x64, 0, 0, 0, 0]);
+const wav = Buffer.from('RIFF\0\0\0\0WAVE');
 const opus = Uint8Array.from([
   ...Buffer.from('OggS'),
   ...new Uint8Array(24),
@@ -25,13 +26,22 @@ describe('background download format handling', () => {
   let onMessage;
   let download;
   let createObjectURL;
+  let sendMessage;
+  let createDocument;
+  const convertedUrl = 'blob:chrome-extension://test/converted';
 
   beforeEach(async () => {
     vi.resetModules();
     download = vi.fn((_options, callback) => callback(42));
+    sendMessage = vi.fn(async () => ({ objectUrl: convertedUrl }));
+    createDocument = vi.fn(async () => {});
     createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test');
     vi.stubGlobal('chrome', {
       runtime: {
+        id: 'test',
+        getURL: (path) => `chrome-extension://test/${path}`,
+        getContexts: vi.fn(async () => []),
+        sendMessage,
         onInstalled: { addListener() {} },
         onMessage: {
           addListener(listener) {
@@ -39,7 +49,8 @@ describe('background download format handling', () => {
           }
         }
       },
-      downloads: { onChanged: { addListener() {} }, download }
+      downloads: { onChanged: { addListener() {} }, download },
+      offscreen: { createDocument }
     });
     await import('../extension/background/service.js');
   });
@@ -58,30 +69,95 @@ describe('background download format handling', () => {
   it.each([
     [m4a, 'm4a'],
     [opus, 'opus']
-  ])(
-    'names non-MP3 audio correctly and leaves its bytes untouched (%s / %s)',
-    async (bytes, extension) => {
-      const fetchImpl = vi.fn(
-        async () => new Response(bytes, { headers: { 'Content-Type': 'audio/mpeg' } })
-      );
-      vi.stubGlobal('fetch', fetchImpl);
-      expect(
-        await queue({
-          url: 'https://example.com/audio.mp3',
-          filename: 'recording',
-          extension: 'mp3',
-          includeMetadata: true,
-          metadata: { durationMs: 1000 }
-        })
-      ).toEqual({ ok: true, downloadIds: [42] });
-      expect(download.mock.calls[0][0]).toMatchObject({
+  ])('preserves the original audio when conversion is off (%s / %s)', async (bytes, extension) => {
+    const fetchImpl = vi.fn(
+      async () => new Response(bytes, { headers: { 'Content-Type': 'audio/mpeg' } })
+    );
+    vi.stubGlobal('fetch', fetchImpl);
+    expect(
+      await queue({
         url: 'https://example.com/audio.mp3',
-        filename: `recording.${extension}`
+        filename: 'recording',
+        extension: 'mp3',
+        convertToMp3: false,
+        includeMetadata: true,
+        metadata: { durationMs: 1000 }
+      })
+    ).toEqual({ ok: true, downloadIds: [42] });
+    expect(download.mock.calls[0][0]).toMatchObject({
+      url: 'https://example.com/audio.mp3',
+      filename: `recording.${extension}`
+    });
+    expect(createObjectURL).not.toHaveBeenCalled();
+    expect(createDocument).not.toHaveBeenCalled();
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['Opus', opus, 'opus'],
+    ['M4A', m4a, 'm4a']
+  ])(
+    'converts %s to MP3 by default and forwards optional metadata',
+    async (_format, bytes, extension) => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => new Response(bytes))
+      );
+      const url = 'https://example.com/audio.mp3';
+      await queue({
+        url,
+        filename: 'recording',
+        includeMetadata: true,
+        metadata: { durationMs: 1000 }
       });
-      expect(createObjectURL).not.toHaveBeenCalled();
-      expect(fetchImpl).toHaveBeenCalledOnce();
+
+      expect(createDocument).toHaveBeenCalledOnce();
+      expect(sendMessage).toHaveBeenCalledWith({
+        type: MESSAGE_TYPES.CONVERT_TO_MP3,
+        payload: {
+          id: expect.any(String),
+          url,
+          extension,
+          frames: expect.arrayContaining([expect.objectContaining({ id: 'TLEN', value: '1000' })])
+        }
+      });
+      expect(download.mock.calls[0][0]).toMatchObject({
+        url: convertedUrl,
+        filename: 'recording.mp3'
+      });
     }
   );
+
+  it.each([
+    ['Opus', opus, 'opus'],
+    ['M4A', m4a, 'm4a']
+  ])('downloads the original %s if conversion fails', async (_format, bytes, extension) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(bytes))
+    );
+    sendMessage.mockResolvedValue({ objectUrl: null });
+    const url = 'https://example.com/audio.mp3';
+    await queue({ url, filename: 'recording' });
+
+    expect(sendMessage).toHaveBeenCalledOnce();
+    expect(download.mock.calls[0][0]).toMatchObject({ url, filename: `recording.${extension}` });
+  });
+
+  it.each([
+    ['mp3', mp3],
+    ['wav', wav]
+  ])('passes through %s audio with conversion enabled', async (extension, bytes) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(bytes))
+    );
+    const url = 'https://example.com/audio';
+    await queue({ url, filename: 'recording' });
+
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(download.mock.calls[0][0]).toMatchObject({ url, filename: `recording.${extension}` });
+  });
 
   it('still embeds metadata in verified MP3 audio', async () => {
     vi.stubGlobal(
@@ -163,6 +239,7 @@ describe('background download format handling', () => {
     await queue({
       url: 'https://example.com/audio.mp3',
       filename: 'recording',
+      convertToMp3: false,
       includeMetadata: true,
       metadata: { durationMs: 1000 }
     });
@@ -176,6 +253,7 @@ describe('background download format handling', () => {
       url: 'https://example.com/audio.m4a?signature=abc',
       filename: 'recording',
       extension: 'mp3',
+      convertToMp3: false,
       subdirectory: 'plaud'
     });
     await queue({ url: 'https://example.com/audio', filename: 'unknown' });

@@ -10,12 +10,13 @@ Plaud Recording Downloader runs entirely in your browser. It never sends your Pl
 
 - Plaud pages you view: The extension reads recording metadata and download links on `https://app.plaud.ai` in order to list and download audio.
 - Authentication tokens: When Plaud exposes a short-lived token on the page, the extension uses it to call Plaud's public API on your behalf. The token stays in memory only long enough to complete the download or optional post-download actions.
-- Download settings: Optional preferences (download subfolder, post-download actions, destination tag ID) are stored in `chrome.storage.sync`, so Chrome can sync them between your signed-in browsers.
+- Download settings: Optional preferences, including MP3 conversion, are stored in `chrome.storage.sync`, so Chrome can sync them between your signed-in browsers.
 
 ## How We Use This Information
 
 - Identify recordings shown on the current Plaud dashboard page.
 - Request a temporary download URL from Plaud's API so Chrome's download manager can retrieve the audio file.
+- Convert Opus and M4A audio to MP3 locally in Chrome when the conversion preference is enabled.
 - Perform any post-download action you choose (move to folder, move to trash) through Plaud's API.
 - Remember your preferred download folder or post-download option for future sessions.
 
@@ -29,7 +30,7 @@ Plaud Recording Downloader runs entirely in your browser. It never sends your Pl
 
 - Download preferences remain in Chrome Sync until you clear them (`chrome://settings/syncSetup`).
 - Temporary tokens and recording metadata live only in extension memory and are discarded as soon as the download job completes.
-- The extension does not store downloaded audio files; Chrome saves them to your disk according to your browser settings.
+- Converted MP3s are staged in local extension storage while Chrome saves them. The extension removes the temporary files after the download finishes or is interrupted, and clears leftovers when the converter starts again. Chrome saves the final downloads according to your browser settings.
 
 ## User Controls
 
@@ -42,6 +43,7 @@ Plaud Recording Downloader runs entirely in your browser. It never sends your Pl
 - `downloads`: Required to instruct Chrome to save audio files.
 - `storage`: Used for optional setting sync.
 - `tabs`: Used to verify that the active tab is on the Plaud dashboard before sending commands.
+- `offscreen`: Runs local audio conversion and prepares the MP3 for Chrome Downloads while the popup is closed.
 - Host access to `https://app.plaud.ai/*`: Lets the content script run on Plaud pages and make authenticated API requests.
 
 ## Contact
