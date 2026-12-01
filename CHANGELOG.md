@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.0] - 2026-12-01
+
+- Convert Opus recordings to MP3 locally before download by default. Turn off **Convert Opus to MP3 before download** in the popup to keep the original audio.
+- Save the original Opus file if conversion fails. Converted MP3s support optional Plaud metadata tags, and **Stop** cancels in-progress conversion.
+
 ## [1.5.0] - 2026-11-09
 
 - Restore recording scans, audio downloads, and post-download move and trash for accounts migrated to Plaud Web 4.0. The new scan lists the full recording library.
