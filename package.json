@@ -6,7 +6,9 @@
   "type": "module",
   "scripts": {
     "clean": "rm -rf dist",
-    "build": "npm run clean && mkdir -p dist && cd extension && COPYFILE_DISABLE=1 zip -qr ../dist/plaud-recording-downloader.zip .",
+    "build": "npm run prepare:extension && npm run clean && mkdir -p dist && cd extension && COPYFILE_DISABLE=1 zip -qr ../dist/plaud-recording-downloader.zip .",
+    "postinstall": "npm run prepare:extension",
+    "prepare:extension": "node scripts/prepare-extension.mjs",
     "dev": "echo 'Load the unpacked extension from the extension/ directory in Chrome.'",
     "lint": "eslint \"extension/**/*.{js,mjs}\"",
     "test": "vitest run",
@@ -18,10 +20,15 @@
   "devDependencies": {
     "@eslint/js": "^9.36.0",
     "@vitest/coverage-v8": "^4.1.12",
+    "esbuild": "0.28.2",
     "eslint": "^9.39.3",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-import": "^2.32.0",
     "prettier": "^3.8.1",
     "vitest": "^4.1.12"
+  },
+  "dependencies": {
+    "@mediabunny/mp3-encoder": "1.66.5",
+    "mediabunny": "1.66.5"
   }
 }

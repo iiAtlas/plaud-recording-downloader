@@ -111,7 +111,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 });
 
-const downloadObjectUrls = new Map();
+const downloadCleanups = new Map();
+let creatingConverter;
 
 chrome.downloads.onChanged.addListener((delta) => {
   if (!delta || typeof delta.id !== 'number') {
@@ -128,15 +129,7 @@ chrome.downloads.onChanged.addListener((delta) => {
     return;
   }
 
-  const objectUrl = downloadObjectUrls.get(id);
-  if (objectUrl) {
-    try {
-      URL.revokeObjectURL(objectUrl);
-    } catch (error) {
-      console.debug('Failed to revoke object URL for download', error);
-    }
-    downloadObjectUrls.delete(id);
-  }
+  cleanupDownload(id);
 
   resolveDownloadWaiters(id, state);
 });
@@ -156,7 +149,7 @@ async function queueDownloads(items) {
   return results;
 }
 
-async function triggerDownload(item) {
+async function triggerDownload(item, { signal, onConversionStatus } = {}) {
   const {
     url,
     filename,
@@ -164,6 +157,7 @@ async function triggerDownload(item) {
     conflictAction = 'uniquify',
     subdirectory,
     includeMetadata,
+    convertToMp3 = true,
     metadata
   } = item || {};
 
@@ -176,15 +170,30 @@ async function triggerDownload(item) {
   const safeSubdir = toSafePath(subdirectory || '');
 
   let downloadSource = url;
-  let objectUrl = null;
+  let cleanup;
 
-  if (includeMetadata && metadata && resolvedExtension === 'mp3') {
+  signal?.throwIfAborted();
+  if (convertToMp3 && resolvedExtension === 'opus') {
+    onConversionStatus?.('converting');
+    try {
+      downloadSource = await requestMp3Conversion(
+        url,
+        includeMetadata ? createMetadataFrames(metadata) : [],
+        signal
+      );
+      cleanup = () => releaseConvertedAudio(downloadSource);
+      resolvedExtension = 'mp3';
+    } catch {
+      signal?.throwIfAborted();
+      onConversionStatus?.('fallback');
+    }
+  } else if (includeMetadata && metadata && resolvedExtension === 'mp3') {
     try {
       const processed = await buildTaggedObjectUrl(url, resolvedExtension, metadata);
       resolvedExtension = processed.extension;
       if (processed?.url) {
         downloadSource = processed.url;
-        objectUrl = processed.objectUrl || null;
+        if (processed.objectUrl) cleanup = () => URL.revokeObjectURL(processed.objectUrl);
       }
     } catch (error) {
       console.warn('Failed to embed Plaud metadata into recording', error);
@@ -195,6 +204,10 @@ async function triggerDownload(item) {
     ? `${safeSubdir}/${safeFilename}.${resolvedExtension}`
     : `${safeFilename}.${resolvedExtension}`;
 
+  if (signal?.aborted) {
+    cleanup?.();
+    signal.throwIfAborted();
+  }
   return new Promise((resolve, reject) => {
     chrome.downloads.download(
       {
@@ -203,27 +216,93 @@ async function triggerDownload(item) {
         conflictAction
       },
       (downloadId) => {
-        if (objectUrl && (downloadId === undefined || downloadId === null)) {
-          try {
-            URL.revokeObjectURL(objectUrl);
-          } catch (cleanupError) {
-            console.debug('Failed to revoke object URL after download failure', cleanupError);
-          }
-        }
-
         if (chrome.runtime.lastError) {
+          cleanup?.();
           reject(new Error(chrome.runtime.lastError.message));
           return;
         }
 
-        if (objectUrl && typeof downloadId === 'number') {
-          downloadObjectUrls.set(downloadId, objectUrl);
+        if (cleanup && typeof downloadId === 'number') {
+          downloadCleanups.set(downloadId, cleanup);
+          // A small local download can finish before its ID is available here.
+          if (chrome.downloads.search) {
+            chrome.downloads.search({ id: downloadId }, ([download] = []) => {
+              if (download?.state === 'complete' || download?.state === 'interrupted') {
+                cleanupDownload(downloadId);
+              }
+            });
+          }
+        } else {
+          cleanup?.();
         }
 
         resolve(downloadId);
       }
     );
   });
+}
+
+function cleanupDownload(id) {
+  const cleanup = downloadCleanups.get(id);
+  downloadCleanups.delete(id);
+  try {
+    cleanup?.();
+  } catch (error) {
+    console.debug('Failed to release temporary download', error);
+  }
+}
+
+async function requestMp3Conversion(url, frames, signal) {
+  const path = 'offscreen/transcode.html';
+  if (!creatingConverter) {
+    creatingConverter = (async () => {
+      const contexts = await chrome.runtime.getContexts({
+        contextTypes: ['OFFSCREEN_DOCUMENT'],
+        documentUrls: [chrome.runtime.getURL(path)]
+      });
+      if (!contexts.length) {
+        await chrome.offscreen.createDocument({
+          url: path,
+          reasons: ['BLOBS', 'WORKERS'],
+          justification: 'Convert Opus recordings locally and provide a file URL to Chrome Downloads.'
+        });
+      }
+    })().finally(() => {
+      creatingConverter = undefined;
+    });
+  }
+  await creatingConverter;
+  signal?.throwIfAborted();
+
+  const id = generateJobId();
+  const cancel = () => {
+    chrome.runtime
+      .sendMessage({ type: MESSAGE_TYPES.ABORT_CONVERSION, payload: { id } })
+      .catch(() => {});
+  };
+  signal?.addEventListener('abort', cancel, { once: true });
+  try {
+    const response = await chrome.runtime.sendMessage({
+      type: MESSAGE_TYPES.CONVERT_OPUS,
+      payload: { id, url, frames }
+    });
+    const objectUrl = response?.objectUrl;
+    if (
+      typeof objectUrl !== 'string' ||
+      !objectUrl.startsWith(`blob:chrome-extension://${chrome.runtime.id}/`)
+    ) {
+      throw new Error('MP3 conversion failed.');
+    }
+    return objectUrl;
+  } finally {
+    signal?.removeEventListener('abort', cancel);
+  }
+}
+
+function releaseConvertedAudio(objectUrl) {
+  chrome.runtime
+    .sendMessage({ type: MESSAGE_TYPES.RELEASE_CONVERTED_AUDIO, payload: { objectUrl } })
+    .catch(() => {});
 }
 
 async function startDownloadJob(payload = {}, { resume = false } = {}) {
@@ -293,6 +372,8 @@ async function startDownloadJob(payload = {}, { resume = false } = {}) {
     completedKeys,
     downloadIds: [],
     activeDownloadIds: new Set(),
+    conversionController: new globalThis.AbortController(),
+    conversionFallbacks: 0,
     cancelRequested: false,
     cancellationNotified: false,
     discardCheckpointOnCancel: false
@@ -331,15 +412,33 @@ async function executeActiveJob(job) {
         }
 
         const resolved = await ensureJobDownloadUrl(job.tabId, item);
-        const downloadId = await triggerDownload({
-          url: resolved.url,
-          filename: resolved.filename,
-          extension: resolved.extension,
-          conflictAction: resolved.conflictAction,
-          subdirectory: job.settings.downloadSubdir,
-          includeMetadata: job.settings.includeMetadata && !!resolved.metadata,
-          metadata: resolved.metadata || null
-        });
+        const downloadId = await triggerDownload(
+          {
+            url: resolved.url,
+            filename: resolved.filename,
+            extension: resolved.extension,
+            conflictAction: resolved.conflictAction,
+            subdirectory: job.settings.downloadSubdir,
+            includeMetadata: job.settings.includeMetadata && !!resolved.metadata,
+            metadata: resolved.metadata || null,
+            convertToMp3: job.settings.convertToMp3
+          },
+          {
+            signal: job.conversionController.signal,
+            onConversionStatus(status) {
+              if (status === 'fallback') job.conversionFallbacks += 1;
+              publishJobStatus({
+                stage: 'progress',
+                total: job.total,
+                completed: job.completed,
+                message:
+                  status === 'converting'
+                    ? `Converting "${resolved.filename}" to MP3…`
+                    : `Couldn’t convert "${resolved.filename}". Downloading the original Opus file…`
+              });
+            }
+          }
+        );
 
         queuedBatch.push({ item: resolved, downloadId });
         job.downloadIds.push(downloadId);
@@ -384,7 +483,9 @@ async function executeActiveJob(job) {
       stage: 'done',
       total: job.total,
       completed: job.total,
-      message: 'All Plaud recordings downloaded.'
+      message: job.conversionFallbacks
+        ? `All recordings downloaded. Kept the original Opus audio for ${job.conversionFallbacks} recording(s).`
+        : 'All Plaud recordings downloaded.'
     });
     await clearStoredCheckpoint();
   } catch (error) {
@@ -420,6 +521,7 @@ async function stopActiveDownloadJob() {
 
   job.cancelRequested = true;
   job.status = 'cancelling';
+  job.conversionController.abort();
 
   publishJobStatus({
     stage: 'cancelling',
@@ -438,6 +540,7 @@ async function cancelBulkDownloadJob() {
     if (!job.cancelRequested) {
       job.cancelRequested = true;
       job.status = 'cancelling';
+      job.conversionController.abort();
       publishJobStatus({
         stage: 'cancelling',
         total: job.total,
@@ -511,7 +614,8 @@ function sanitizeJobSettings(settings = {}) {
     downloadSubdir,
     postDownloadAction,
     moveTargetTag,
-    includeMetadata
+    includeMetadata,
+    convertToMp3: settings.convertToMp3 !== false
   };
 }
 

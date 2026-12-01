@@ -537,6 +537,7 @@
           conflictAction: resolved.conflictAction,
           subdirectory: settings.downloadSubdir,
           includeMetadata: settings.includeMetadata && !!resolved.metadata,
+          convertToMp3: settings.convertToMp3,
           metadata: resolved.metadata || null,
           fileId: resolved.fileId || null
         };
@@ -686,7 +687,8 @@
       downloadSubdir,
       postDownloadAction,
       moveTargetTag,
-      includeMetadata
+      includeMetadata,
+      convertToMp3: settings.convertToMp3 !== false
     };
   }
 

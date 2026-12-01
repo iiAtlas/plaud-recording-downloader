@@ -21,7 +21,7 @@ An open-source Chrome extension that helps you scan your Plaud dashboard, queue 
 
 - **Chrome Web Store**: [Plaud Recording Downloader](https://chromewebstore.google.com/detail/plaud-recording-downloade/bfffbhoeicjedhiiapglbajpgdcbcoik)
 - **Manual ZIP**: Download the latest release from the [Releases](https://github.com/iiAtlas/plaud-recording-downloader/releases) page and load it via `chrome://extensions` → Developer mode → **Load unpacked** (select the extracted `extension/` folder).
-- **Build**: Clone the repo, `npm run build`, and load unpacked in Chrome.
+- **Build**: Clone the repo, run `npm ci` and `npm run build`, and load the `extension/` directory unpacked in Chrome.
 
 ## Using the popup
 
@@ -42,7 +42,11 @@ By default, Chrome uses your regular Downloads folder. Set a subfolder in the po
 
 **What audio format do downloads use?**
 
-The extension preserves the audio Plaud supplies, using the matching extension (such as `.mp3`, `.m4a`, or `.opus`). It checks the audio header and falls back to the response type, download URL, or recording format when inspection is unavailable. If no format can be identified, it uses `.bin` instead of assuming MP3. It does not convert the audio. Optional metadata tags are only added to verified MP3 files.
+**Convert Opus to MP3 before download** is enabled by default. Conversion runs locally in Chrome. Turn it off to keep the original Opus audio. If conversion fails, the extension downloads the original Opus file. Other formats keep their original encoding, and optional Plaud metadata tags can be added to MP3 files, including converted files.
+
+The extension identifies the original format from the audio header, response type, download URL, or recording format. If it cannot identify the format, it uses `.bin`.
+
+MP3 conversion uses [Mediabunny and its MP3 encoder](https://github.com/Vanilagy/mediabunny/tree/v1.66.5/packages/mp3-encoder), which bundles [LAME 3.100 source](https://sourceforge.net/projects/lame/files/lame/3.100/). License files are included under `extension/vendor/` in the source build and `vendor/` in the packaged extension.
 
 **Does this extension send my recordings anywhere else?**  
 No. All processing happens locally. The extension only speaks to Plaud on your behalf. See the [privacy policy](PRIVACY.md) for details.

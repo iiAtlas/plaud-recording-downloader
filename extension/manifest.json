@@ -25,7 +25,10 @@
     },
     "default_popup": "popup/popup.html"
   },
-  "permissions": ["downloads", "storage", "tabs"],
+  "permissions": ["downloads", "storage", "tabs", "offscreen"],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';"
+  },
   "host_permissions": ["https://*.plaud.ai/*", "https://*.amazonaws.com/*"],
   "web_accessible_resources": [
     {

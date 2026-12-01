@@ -18,7 +18,8 @@ const state = {
     downloadSubdir: '',
     postDownloadAction: 'none',
     moveTargetTag: '',
-    includeMetadata: false
+    includeMetadata: false,
+    convertToMp3: true
   },
   job: null,
   resumeCheckpoint: null,
@@ -39,6 +40,7 @@ const postDownloadActionSelect = document.getElementById('post-download-action')
 const moveTagGroup = document.getElementById('move-target-group');
 const moveTagInput = document.getElementById('move-tag-id');
 const includeMetadataInput = document.getElementById('include-metadata');
+const convertToMp3Input = document.getElementById('convert-to-mp3');
 const template = document.getElementById('audio-item-template');
 const jobProgressEl = document.getElementById('job-progress');
 const jobProgressBarEl = document.getElementById('job-progress-bar');
@@ -79,6 +81,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (includeMetadataInput) {
     includeMetadataInput.addEventListener('change', handleIncludeMetadataChange);
   }
+  convertToMp3Input.addEventListener('change', handleConvertToMp3Change);
   if (openDashboardBtn) {
     openDashboardBtn.addEventListener('click', handleOpenDashboardClick);
   }
@@ -303,7 +306,8 @@ async function hydrateSettings() {
       downloadSubdir: '',
       postDownloadAction: 'none',
       moveTargetTag: '',
-      includeMetadata: false
+      includeMetadata: false,
+      convertToMp3: true
     });
     const batchSize = normalizeBatchSize(stored.batchSize);
     const sanitized = toSafePath(stored.downloadSubdir || '');
@@ -317,6 +321,8 @@ async function hydrateSettings() {
     state.settings.postDownloadAction = action;
     state.settings.moveTargetTag = tagId.trim();
     state.settings.includeMetadata = includeMetadata;
+    state.settings.convertToMp3 = stored.convertToMp3 !== false;
+    convertToMp3Input.checked = state.settings.convertToMp3;
 
     if (batchSizeInput) {
       batchSizeInput.value = String(batchSize);
@@ -335,6 +341,8 @@ async function hydrateSettings() {
     state.settings.postDownloadAction = 'none';
     state.settings.moveTargetTag = '';
     state.settings.includeMetadata = false;
+    state.settings.convertToMp3 = true;
+    convertToMp3Input.checked = true;
     if (batchSizeInput) {
       batchSizeInput.value = '25';
     }
@@ -882,7 +890,8 @@ async function startBackgroundDownload(items, options = {}) {
         downloadSubdir: state.settings.downloadSubdir,
         postDownloadAction: state.settings.postDownloadAction,
         moveTargetTag: state.settings.moveTargetTag,
-        includeMetadata: state.settings.includeMetadata
+        includeMetadata: state.settings.includeMetadata,
+        convertToMp3: state.settings.convertToMp3
       }
     }
   });
@@ -943,5 +952,20 @@ async function handleIncludeMetadataChange(event) {
     if (includeMetadataInput) {
       includeMetadataInput.checked = state.settings.includeMetadata;
     }
+  }
+}
+
+async function handleConvertToMp3Change(event) {
+  const checked = event.target.checked;
+  convertToMp3Input.disabled = true;
+  try {
+    await chrome.storage.sync.set({ convertToMp3: checked });
+    state.settings.convertToMp3 = checked;
+  } catch (error) {
+    convertToMp3Input.checked = state.settings.convertToMp3;
+    setStatus('Failed to update the MP3 conversion preference.', true);
+    console.error('Failed to persist conversion setting', error);
+  } finally {
+    convertToMp3Input.disabled = false;
   }
 }
