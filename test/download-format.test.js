@@ -15,6 +15,7 @@ const m4a = Uint8Array.from([
   ...Buffer.from('M4A mp42')
 ]);
 const mp3 = Uint8Array.from([0xff, 0xfb, 0x90, 0x64, 0, 0, 0, 0]);
+const wav = Buffer.from('RIFF\0\0\0\0WAVE');
 const opus = Uint8Array.from([
   ...Buffer.from('OggS'),
   ...new Uint8Array(24),
@@ -92,57 +93,70 @@ describe('background download format handling', () => {
     expect(fetchImpl).toHaveBeenCalledOnce();
   });
 
-  it('converts Opus to MP3 by default and forwards optional metadata', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => new Response(opus))
-    );
-    const url = 'https://example.com/audio.mp3';
-    await queue({
-      url,
-      filename: 'recording',
-      includeMetadata: true,
-      metadata: { durationMs: 1000 }
-    });
-
-    expect(createDocument).toHaveBeenCalledOnce();
-    expect(sendMessage).toHaveBeenCalledWith({
-      type: MESSAGE_TYPES.CONVERT_OPUS,
-      payload: {
-        id: expect.any(String),
+  it.each([
+    ['Opus', opus, 'opus'],
+    ['M4A', m4a, 'm4a']
+  ])(
+    'converts %s to MP3 by default and forwards optional metadata',
+    async (_format, bytes, extension) => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => new Response(bytes))
+      );
+      const url = 'https://example.com/audio.mp3';
+      await queue({
         url,
-        frames: expect.arrayContaining([expect.objectContaining({ id: 'TLEN', value: '1000' })])
-      }
-    });
-    expect(download.mock.calls[0][0]).toMatchObject({
-      url: convertedUrl,
-      filename: 'recording.mp3'
-    });
-  });
+        filename: 'recording',
+        includeMetadata: true,
+        metadata: { durationMs: 1000 }
+      });
 
-  it('downloads the source as Opus if conversion fails', async () => {
+      expect(createDocument).toHaveBeenCalledOnce();
+      expect(sendMessage).toHaveBeenCalledWith({
+        type: MESSAGE_TYPES.CONVERT_TO_MP3,
+        payload: {
+          id: expect.any(String),
+          url,
+          extension,
+          frames: expect.arrayContaining([expect.objectContaining({ id: 'TLEN', value: '1000' })])
+        }
+      });
+      expect(download.mock.calls[0][0]).toMatchObject({
+        url: convertedUrl,
+        filename: 'recording.mp3'
+      });
+    }
+  );
+
+  it.each([
+    ['Opus', opus, 'opus'],
+    ['M4A', m4a, 'm4a']
+  ])('downloads the original %s if conversion fails', async (_format, bytes, extension) => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => new Response(opus))
+      vi.fn(async () => new Response(bytes))
     );
     sendMessage.mockResolvedValue({ objectUrl: null });
     const url = 'https://example.com/audio.mp3';
     await queue({ url, filename: 'recording' });
 
     expect(sendMessage).toHaveBeenCalledOnce();
-    expect(download.mock.calls[0][0]).toMatchObject({ url, filename: 'recording.opus' });
+    expect(download.mock.calls[0][0]).toMatchObject({ url, filename: `recording.${extension}` });
   });
 
-  it('keeps other audio formats in their original encoding by default', async () => {
+  it.each([
+    ['mp3', mp3],
+    ['wav', wav]
+  ])('passes through %s audio with conversion enabled', async (extension, bytes) => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => new Response(m4a))
+      vi.fn(async () => new Response(bytes))
     );
     const url = 'https://example.com/audio';
     await queue({ url, filename: 'recording' });
 
     expect(sendMessage).not.toHaveBeenCalled();
-    expect(download.mock.calls[0][0]).toMatchObject({ url, filename: 'recording.m4a' });
+    expect(download.mock.calls[0][0]).toMatchObject({ url, filename: `recording.${extension}` });
   });
 
   it('still embeds metadata in verified MP3 audio', async () => {
@@ -225,6 +239,7 @@ describe('background download format handling', () => {
     await queue({
       url: 'https://example.com/audio.mp3',
       filename: 'recording',
+      convertToMp3: false,
       includeMetadata: true,
       metadata: { durationMs: 1000 }
     });
@@ -238,6 +253,7 @@ describe('background download format handling', () => {
       url: 'https://example.com/audio.m4a?signature=abc',
       filename: 'recording',
       extension: 'mp3',
+      convertToMp3: false,
       subdirectory: 'plaud'
     });
     await queue({ url: 'https://example.com/audio', filename: 'unknown' });

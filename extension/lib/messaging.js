@@ -22,7 +22,7 @@ export const MESSAGE_TYPES = Object.freeze({
   GET_DOWNLOAD_CHECKPOINT: 'plaud-recording-downloader.audio.get-download-checkpoint',
   CANCEL_DOWNLOADS: 'plaud-recording-downloader.audio.cancel-downloads',
   JOB_STATUS_UPDATE: 'plaud-recording-downloader.audio.job-status-update',
-  CONVERT_OPUS: 'plaud-recording-downloader.audio.convert-opus',
+  CONVERT_TO_MP3: 'plaud-recording-downloader.audio.convert-to-mp3',
   ABORT_CONVERSION: 'plaud-recording-downloader.audio.abort-conversion',
   RELEASE_CONVERTED_AUDIO: 'plaud-recording-downloader.audio.release-converted-audio',
   HEARTBEAT: 'plaud-recording-downloader.extension.heartbeat'

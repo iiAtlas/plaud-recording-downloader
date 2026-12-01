@@ -173,11 +173,12 @@ async function triggerDownload(item, { signal, onConversionStatus } = {}) {
   let cleanup;
 
   signal?.throwIfAborted();
-  if (convertToMp3 && resolvedExtension === 'opus') {
+  if (convertToMp3 && (resolvedExtension === 'opus' || resolvedExtension === 'm4a')) {
     onConversionStatus?.('converting');
     try {
       downloadSource = await requestMp3Conversion(
         url,
+        resolvedExtension,
         includeMetadata ? createMetadataFrames(metadata) : [],
         signal
       );
@@ -198,6 +199,8 @@ async function triggerDownload(item, { signal, onConversionStatus } = {}) {
     } catch (error) {
       console.warn('Failed to embed Plaud metadata into recording', error);
     }
+  } else if (convertToMp3 && resolvedExtension !== 'mp3') {
+    onConversionStatus?.('unsupported');
   }
 
   const downloadFilename = safeSubdir
@@ -252,7 +255,7 @@ function cleanupDownload(id) {
   }
 }
 
-async function requestMp3Conversion(url, frames, signal) {
+async function requestMp3Conversion(url, extension, frames, signal) {
   const path = 'offscreen/transcode.html';
   if (!creatingConverter) {
     creatingConverter = (async () => {
@@ -264,7 +267,7 @@ async function requestMp3Conversion(url, frames, signal) {
         await chrome.offscreen.createDocument({
           url: path,
           reasons: ['BLOBS', 'WORKERS'],
-          justification: 'Convert Opus recordings locally and provide a file URL to Chrome Downloads.'
+          justification: 'Convert recordings to MP3 locally and provide a file URL to Chrome Downloads.'
         });
       }
     })().finally(() => {
@@ -283,8 +286,8 @@ async function requestMp3Conversion(url, frames, signal) {
   signal?.addEventListener('abort', cancel, { once: true });
   try {
     const response = await chrome.runtime.sendMessage({
-      type: MESSAGE_TYPES.CONVERT_OPUS,
-      payload: { id, url, frames }
+      type: MESSAGE_TYPES.CONVERT_TO_MP3,
+      payload: { id, url, extension, frames }
     });
     const objectUrl = response?.objectUrl;
     if (
@@ -426,15 +429,18 @@ async function executeActiveJob(job) {
           {
             signal: job.conversionController.signal,
             onConversionStatus(status) {
-              if (status === 'fallback') job.conversionFallbacks += 1;
+              if (status !== 'converting') job.conversionFallbacks += 1;
+              const name = resolved.filename;
+              const messages = {
+                converting: `Converting "${name}" to MP3…`,
+                fallback: `Couldn’t convert "${name}". Downloading the original file…`,
+                unsupported: `MP3 conversion doesn’t support the format of "${name}". Downloading the original file…`
+              };
               publishJobStatus({
                 stage: 'progress',
                 total: job.total,
                 completed: job.completed,
-                message:
-                  status === 'converting'
-                    ? `Converting "${resolved.filename}" to MP3…`
-                    : `Couldn’t convert "${resolved.filename}". Downloading the original Opus file…`
+                message: messages[status]
               });
             }
           }
@@ -484,7 +490,7 @@ async function executeActiveJob(job) {
       total: job.total,
       completed: job.total,
       message: job.conversionFallbacks
-        ? `All recordings downloaded. Kept the original Opus audio for ${job.conversionFallbacks} recording(s).`
+        ? `All recordings downloaded. Kept the original audio for ${job.conversionFallbacks} recording(s).`
         : 'All Plaud recordings downloaded.'
     });
     await clearStoredCheckpoint();

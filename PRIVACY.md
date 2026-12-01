@@ -10,13 +10,13 @@ Plaud Recording Downloader runs entirely in your browser. It never sends your Pl
 
 - Plaud pages you view: The extension reads recording metadata and download links on `https://app.plaud.ai` in order to list and download audio.
 - Authentication tokens: When Plaud exposes a short-lived token on the page, the extension uses it to call Plaud's public API on your behalf. The token stays in memory only long enough to complete the download or optional post-download actions.
-- Download settings: Optional preferences, including Opus-to-MP3 conversion, are stored in `chrome.storage.sync`, so Chrome can sync them between your signed-in browsers.
+- Download settings: Optional preferences, including MP3 conversion, are stored in `chrome.storage.sync`, so Chrome can sync them between your signed-in browsers.
 
 ## How We Use This Information
 
 - Identify recordings shown on the current Plaud dashboard page.
 - Request a temporary download URL from Plaud's API so Chrome's download manager can retrieve the audio file.
-- Convert Opus audio to MP3 locally in Chrome when the conversion preference is enabled.
+- Convert Opus and M4A audio to MP3 locally in Chrome when the conversion preference is enabled.
 - Perform any post-download action you choose (move to folder, move to trash) through Plaud's API.
 - Remember your preferred download folder or post-download option for future sessions.
 

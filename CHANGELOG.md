@@ -6,8 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [1.6.0] - 2026-12-01
 
-- Convert Opus recordings to MP3 locally before download by default. Turn off **Convert Opus to MP3 before download** in the popup to keep the original audio.
-- Save the original Opus file if conversion fails. Converted MP3s support optional Plaud metadata tags, and **Stop** cancels in-progress conversion.
+- Convert Opus and M4A recordings to MP3 locally before download by default. Turn off **Convert to MP3** in the popup to keep the original audio.
+- Save the original file if conversion fails. Converted MP3s support optional Plaud metadata tags, and **Stop** cancels in-progress conversion.
 
 ## [1.5.0] - 2026-11-09
 

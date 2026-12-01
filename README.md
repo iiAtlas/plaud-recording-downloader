@@ -42,7 +42,7 @@ By default, Chrome uses your regular Downloads folder. Set a subfolder in the po
 
 **What audio format do downloads use?**
 
-**Convert Opus to MP3 before download** is enabled by default. Conversion runs locally in Chrome. Turn it off to keep the original Opus audio. If conversion fails, the extension downloads the original Opus file. Other formats keep their original encoding, and optional Plaud metadata tags can be added to MP3 files, including converted files.
+**Convert to MP3** is enabled by default and converts Opus and M4A locally in Chrome. Turn it off to keep the original audio. If conversion fails, the extension downloads the original file. Other formats keep their original encoding, and optional Plaud metadata tags can be added to MP3 files, including converted files.
 
 The extension identifies the original format from the audio header, response type, download URL, or recording format. If it cannot identify the format, it uses `.bin`.
 

@@ -2,6 +2,7 @@ import {
   BlobSource,
   Conversion,
   Input,
+  MP4,
   Mp3OutputFormat,
   OGG,
   Output,
@@ -25,14 +26,14 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.id !== chrome.runtime.id || sender.tab) return;
 
   switch (message?.type) {
-    case MESSAGE_TYPES.CONVERT_OPUS: {
-      const { id, url, frames } = message.payload;
+    case MESSAGE_TYPES.CONVERT_TO_MP3: {
+      const { id, url, extension, frames } = message.payload;
       const controller = new globalThis.AbortController();
       activeConversions.set(id, controller);
       const heartbeat = setInterval(() => {
         chrome.runtime.sendMessage({ type: MESSAGE_TYPES.HEARTBEAT }).catch(() => {});
       }, 20000);
-      convertOpus(id, url, frames, controller.signal)
+      convertToMp3(id, url, extension, frames, controller.signal)
         .then((objectUrl) => respond({ objectUrl }))
         .catch(() => respond({ objectUrl: null }))
         .finally(() => {
@@ -68,27 +69,33 @@ async function getStagingDirectory() {
   return stagingDirectory;
 }
 
-async function convertOpus(id, url, frames, signal) {
+async function convertToMp3(id, url, extension, frames, signal) {
   const response = await fetch(url, { signal });
   if (!response.ok) throw new Error('Unable to fetch Plaud audio.');
   const source = await response.blob();
-  if (detectAudioExtension(await source.slice(0, 4096).arrayBuffer()) !== 'opus') {
-    throw new Error('Expected Ogg Opus audio.');
-  }
+  const detected = detectAudioExtension(await source.slice(0, 4096).arrayBuffer());
+  const isOpus = extension === 'opus' && detected === 'opus';
+  const isM4a = extension === 'm4a' && (detected === 'm4a' || detected === 'mp4');
+  if (!isOpus && !isM4a) throw new Error('Unexpected source audio format.');
 
   const directory = await getStagingDirectory();
   const name = `${id}.mp3`;
-  const input = new Input({ source: new BlobSource(source), formats: [OGG] });
+  const input = new Input({ source: new BlobSource(source), formats: [isOpus ? OGG : MP4] });
   let writable;
+  let output;
   let conversion;
   let objectUrl;
   const abort = () => conversion?.cancel().catch(() => {});
 
   try {
     signal.throwIfAborted();
+    if (isM4a && (await input.getVideoTracks()).length) {
+      throw new Error('Expected an audio-only M4A file.');
+    }
+    signal.throwIfAborted();
     const file = await directory.getFileHandle(name, { create: true });
     writable = await file.createWritable();
-    const output = new Output({
+    output = new Output({
       format: new Mp3OutputFormat(),
       target: new StreamTarget(writable, { chunked: true, chunkSize: 1024 * 1024 })
     });
@@ -98,7 +105,7 @@ async function convertOpus(id, url, frames, signal) {
       audio: { codec: 'mp3', bitrate: 96000 },
       tags: {}
     });
-    if (!conversion.isValid) throw new Error('Unable to decode Plaud Opus audio.');
+    if (!conversion.isValid) throw new Error('Unable to decode Plaud audio.');
     signal.throwIfAborted();
     signal.addEventListener('abort', abort, { once: true });
     await conversion.execute();
@@ -116,11 +123,13 @@ async function convertOpus(id, url, frames, signal) {
     return objectUrl;
   } finally {
     signal.removeEventListener('abort', abort);
-    input.dispose();
     if (!objectUrl) {
+      // Cancel can still be closing the output when execute() rejects.
+      await output?.cancel().catch(() => {});
       await writable?.abort().catch(() => {});
       await directory.removeEntry(name).catch(() => {});
     }
+    input.dispose();
   }
 }
 
